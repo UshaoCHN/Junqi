@@ -1,0 +1,54 @@
+name: Build desktop and Android packages
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Install native packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis imagemagick librsvg2-bin
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Test and build web assets
+        run: |
+          npm ci
+          npm test
+          npm run build
+          (cd dist && zip -qr ../Junqi-Web.zip .)
+      - name: Build Windows x64 and unsigned Android packages
+        run: |
+          bash native/windows/build.sh
+          bash native/android/build.sh
+          bash native/check.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Junqi-build
+          if-no-files-found: error
+          path: |
+            Junqi-Web.zip
+            target/windows/Junqi-Setup-x64.exe
+            target/windows/Junqi-Portable-x64.zip
+            target/android/Junqi-unsigned.apk

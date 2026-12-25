@@ -1,0 +1,10 @@
+<resources>
+    <style name="Junqi" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#16644e</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:statusBarColor">#16644e</item>
+        <item name="android:navigationBarColor">#16644e</item>
+    </style>
+    <color name="jade">#16644e</color>
+</resources>

@@ -1,0 +1,13 @@
+node_modules/
+dist/
+target/
+*.jks
+*.keystore
+.env*
+*.pass
+*.p12
+*.pem
+*.key
+*.apk
+*.exe
+*.zip
