@@ -9,7 +9,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("陆战棋")]
 [assembly: AssemblyProduct("Junqi")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 internal sealed class Junqi : Form
 {

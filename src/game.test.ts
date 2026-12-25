@@ -62,7 +62,7 @@ describe('棋盘与开局', () => {
 describe('路径', () => {
   it('铁路直行与转弯，暗子、同伴、敌方阻挡', () => {
     const moves = (rank: number) => {
-      const g = scenario('flip', [5, 0, rank], [8, 1, 5], [15, 1, 3, true], [27, 0, 1])
+      const g = scenario('flip', [5, 0, rank], [8, 1, 1], [15, 1, 3, true], [27, 0, 1])
       return legal(g)
         .filter((m) => m.from === 5)
         .map((m) => m.to)
@@ -151,5 +151,54 @@ describe('交战与结局', () => {
     g.quiet = 99
     expect(play(g, { from: 30, to: 31 }).result).toBe('draw')
     expect(play(g, { from: 30, to: 25 }).quiet).toBe(0)
+  })
+})
+
+describe('翻棋交战边界', () => {
+  it('低阶不能撞高阶，不可越过高阶子。保留同级互吃及小子换炸弹', () => {
+    for (let a = 1; a <= 9; a++)
+      for (let b = 1; b <= 10; b++) {
+        const g = scenario('flip', [5, 0, a], [6, 1, b], [9, 1, 1])
+        const move = { from: 5, to: 6 }
+        expect(legal(g)).not.toContainEqual({ from: 5, to: 7 })
+        if (a < b && b !== 10) {
+          expect(legal(g)).not.toContainEqual(move)
+          expect(() => play(g, move)).toThrow()
+        } else {
+          const next = play(g, move)
+          expect(next.board[6]?.rank ?? null).toBe(b === 10 || a === b ? null : a)
+        }
+      }
+  })
+  it('工兵阵亡后仍能用最后一枚炸弹排雷，再用军阶子夺旗', () => {
+    const g = scenario(
+      'flip',
+      [5, 0, 1],
+      [6, 1, 1],
+      [10, 0, 10],
+      [15, 1, 11],
+      [0, 0, 2],
+      [1, 1, 0],
+      [59, 1, 3],
+    )
+    g.captured[0][1] = 2
+    g.captured[0][10] = 1
+    g.captured[1][11] = 2
+    let h = play(g, { from: 5, to: 6 })
+    expect(h.result).toBeNull()
+    expect(h.captured[0][1]).toBe(3)
+    h = play(h, { from: 59, to: 58 })
+    expect(legal(h)).not.toContainEqual({ from: 0, to: 1 })
+    h = play(h, { from: 10, to: 15 })
+    expect(h.board[15]).toBeNull()
+    h = play(h, { from: 58, to: 59 })
+    expect(play(h, { from: 0, to: 1 }).result).toBe(0)
+  })
+  it('余雷无法清完，仍可通过困住对方获胜', () => {
+    const g = scenario('flip', [0, 0, 7], [1, 1, 0], [5, 1, 6], [10, 1, 11])
+    g.captured[0][1] = 3
+    g.captured[0][10] = 2
+    expect(legal(g)).toEqual([{ from: 0, to: 5 }])
+    expect(play(g, { from: 0, to: 5 }).reason).toBe('对方无棋可走')
   })
 })

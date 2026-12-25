@@ -1,3 +1,4 @@
+import { chooseFlip, flipReason } from './flip.ts'
 import {
   bases,
   camps,
@@ -11,7 +12,7 @@ import {
   type Move,
   type Piece,
   type Side,
-} from './game'
+} from './game.ts'
 
 export interface Suggestion {
   move: Move
@@ -21,7 +22,7 @@ type RNG = () => number
 const unknown = -1
 const other = (side: Side): Side => (side ? 0 : 1)
 
-// Rebuild the public state explicitly. Never send position hashes, id, or future
+// Rebuild the public state explicitly. Never send private histories, id, or future
 // fields from the referee to a worker. A face-down tile has no public color.
 export function mask(g: Game): Game {
   return {
@@ -30,7 +31,9 @@ export function mask(g: Game): Game {
     ply: g.ply,
     quiet: g.quiet,
     result: g.result,
-    history: [],
+    // Only flip history is public. The referee's flip position format
+    // substitutes '?' for every face-down piece. Never expose deployment history.
+    history: g.mode === 'flip' && g.quiet ? g.history.filter((h) => /^[01][A-X?.]{60}$/.test(h)) : [],
     captured: g.captured.map((ranks, side) =>
       g.mode === 'hidden' && side !== g.turn ? ranks.map(() => 0) : ranks.slice(),
     ),
@@ -207,6 +210,10 @@ const tuning = [
   { depth: 5, samples: 64, ms: 1850, noise: 1 },
 ]
 export function suggest(view: Game, level: number, random: RNG = Math.random): Suggestion {
+  if (view.mode === 'flip' && level > 0) {
+    const move = chooseFlip(view, level, random)
+    return { move, reason: flipReason(view, move) ?? explain(view, move) }
+  }
   const config = tuning[level] ?? tuning[1]
   const ctx = { nodes: 0, deadline: performance.now() + config.ms }
   const holes: number[] = []

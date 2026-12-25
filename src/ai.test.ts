@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi, beforeEach, afterEach } from 'vitest'
 import { mask, suggest } from './ai'
 import { create, legal, play, type Game } from './game'
 
@@ -6,6 +6,13 @@ function seeded(seed: number) {
   return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
 }
 describe('只依据公开信息决策', () => {
+  // Compare the same search effort, independent of runtime contention.
+  beforeEach(() => {
+    vi.spyOn(performance, 'now').mockReturnValue(0)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
   test('翻棋的颜色、军阶、开局位置标识及裁判哈希均不可见', () => {
     const g = create('flip', seeded(1))
     const h = create('flip', seeded(2))

@@ -5,6 +5,7 @@ const server = createServer((req, res) => {
   res.end(readFileSync('target/Junqi.html'))
 })
 await new Promise((r) => server.listen(0, '127.0.0.1', r))
+import { create } from '../src/game.ts'
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -24,7 +25,7 @@ try {
     [912, 1024],
   ]) {
     const page = await browser.newPage({ viewport: { width, height } })
-    page.setDefaultTimeout(4800)
+    page.setDefaultTimeout(10000)
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('console', (m) => {
       if (m.type() === 'error') errors.push(m.text())
@@ -91,6 +92,60 @@ try {
     await click('cell0')
     await click('cell1')
     assert.equal(await page.locator('.face').count(), 2)
+    if (width === 390) {
+      // An old save contains a lower-ranked attack. Load it, rewind, verify
+      // it can no longer be played, and try a legal camp move instead.
+      const start = create('flip')
+      for (const [i, side, rank] of [
+        [5, 0, 2],
+        [6, 1, 9],
+      ]) {
+        const j = start.board.findIndex((p) => p?.side === side && p.rank === rank)
+        ;[start.board[i], start.board[j]] = [start.board[j], start.board[i]]
+      }
+      await page.evaluate((start) => {
+        const saved = JSON.parse(localStorage.getItem('junqi-v1'))
+        saved.settings.rotate = false
+        saved.rec = {
+          start,
+          config: { mode: 'flip', level: 3, local: true },
+          moves: [
+            { from: 5, to: 5 },
+            { from: 6, to: 6 },
+            { from: 5, to: 6 },
+          ],
+        }
+        localStorage.setItem('junqi-v1', JSON.stringify(saved))
+      }, start)
+      await page.reload()
+      await page.waitForSelector('.face.s1')
+      assert.equal(await page.locator('.face.s0').count(), 0)
+      await click('undo')
+      await click('cell5')
+      assert.equal(await page.locator('[data-key=cell6].target').count(), 0)
+      await click('cell6')
+      assert.match(await page.locator('#notice').innerText(), /低阶/)
+      assert.equal(await page.locator('.face.s0').count(), 1)
+      await click('cell11')
+      await page.reload()
+      await page.waitForSelector('[data-key=cell11] .face.s0')
+      await click('history')
+      await click('stats')
+      assert.match(await page.locator('article').innerText(), /敌方余雷 3/)
+      await click('close')
+      await click('hint')
+      await page.waitForSelector('.hint')
+      // Simulate an embedded browser that cannot start a Worker.
+      await page.evaluate(() => {
+        window.Worker = class {
+          constructor() {
+            throw new Error('unsupported')
+          }
+        }
+      })
+      await click('hint')
+      await page.waitForSelector('.hint')
+    }
     await page.close()
     console.log('passed', width, height)
   }

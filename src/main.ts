@@ -32,11 +32,16 @@ import {
   play,
   legal,
   canSwap,
+  replayOldFlip,
+  outmatched,
+  minesLeft,
+  counts,
+  type Side,
   names,
   camps,
   bases,
 } from './game'
-import { mask } from './ai'
+import { mask, suggest, type Suggestion } from './ai'
 import { x, y, terrain, back, avatar } from './art'
 const $ = (s: string) => document.querySelector<HTMLElement>(s)!
 const icon = (node: IconNode) =>
@@ -53,7 +58,13 @@ const btn = (key: string, label: string, i?: IconNode, cl = '', disabled = false
 const modes = { flip: '翻棋', open: '全明棋', hidden: '布阵暗棋' }
 const levels = ['新手', '普通', '困难', '大师']
 type Config = { mode: Mode; local: boolean; level: number }
-type RecordGame = { config: Config; start: Game; moves: Move[]; resigned?: boolean }
+type RecordGame = {
+  config: Config
+  start: Game
+  moves: Move[]
+  resigned?: boolean
+  legacyPlies?: number
+}
 const defaults = { classic: false, sound: true, motion: true, rotate: false }
 const key = 'junqi-v1'
 function load() {
@@ -80,7 +91,7 @@ let states: Game[] = [],
   sel = -1,
   hint: Move | undefined,
   replay = -1,
-  worker: Worker | undefined,
+  task: { worker?: Worker } | undefined,
   thinking = false
 let draft = { ...rec.config },
   dialog = '',
@@ -89,12 +100,16 @@ let draft = { ...rec.config },
 function restore() {
   states = [rec.start]
   g = rec.start
-  for (const m of rec.moves) {
-    g = play(g, m)
+  for (const [i, m] of rec.moves.entries()) {
+    g =
+      g.mode === 'flip' && i < (rec.legacyPlies ?? 0)
+        ? replayOldFlip(g, m, i + 1 < rec.moves.length)
+        : play(g, m)
     states.push(g)
   }
   if (rec.resigned) g = { ...g, result: g.turn === 0 ? 1 : 0, reason: '认输' }
 }
+rec.legacyPlies ??= rec.moves.length
 restore()
 function store() {
   try {
@@ -238,7 +253,7 @@ function render() {
   $('#panel').innerHTML =
     `${tabs(g.mode)}<div class="match"><div class="sub"><strong>${icon(Swords)}${local ? '面对面对弈' : '人机对弈'}</strong>${local ? btn('rotate', '换手旋转' + (prefs.rotate ? '开' : '关')) : `<button data-key="level">${levels[level]}${icon(ChevronDown)}</button>`}</div>
  <div class="duel">${player(0)}<em>VS</em>${player(1)}</div>
- <div class="status"><strong><i class="s${game.turn}"></i>${status}</strong><small class="recent">${!past && game.ply ? describe(game.ply - 1).replace('　', ' ') : ''}</small><span>${past ? replay + ' / ' + rec.moves.length + ' 手' : '第 ' + (Math.floor(game.ply / 2) + 1) + ' 回合'}</span></div>
+ <div class="status"><strong><i class="s${typeof game.result === 'number' ? game.result : game.turn}"></i>${status}</strong><small class="recent">${!past && game.ply ? describe(game.ply - 1).replace('　', ' ') : ''}</small><span>${past ? replay + ' / ' + rec.moves.length + ' 手' : '第 ' + (Math.floor(game.ply / 2) + 1) + ' 回合'}</span></div>
  <div class="ops">${ops}</div></div>`
   const logs = rec.moves
     .slice(0, game.ply)
@@ -250,23 +265,26 @@ function render() {
  <div class="actions">${btn('new', '新对局', Plus, 'green')}${btn('history', '对局详情', History, 'mobile', false, true)}</div>`
 }
 function cancel() {
-  worker?.terminate()
-  worker = undefined
+  task?.worker?.terminate()
+  task = undefined
   thinking = false
   hint = undefined
   sel = -1
   notify()
 }
 function compute(isHint = false) {
-  if (worker || setup || g.result !== null || replay >= 0 || (!isHint && human())) return
+  if (task || setup || g.result !== null || replay >= 0 || (!isHint && human())) return
   thinking = isHint
   render()
-  const w = (worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }))
+  const job: { worker?: Worker } = {}
+  task = job
+  const view = mask(g)
+  const level = isHint ? Math.max(2, rec.config.level) : rec.config.level
   const then = Date.now()
-  w.onmessage = ({ data }: { data: { move: Move; reason: string } }) => {
+  const finish = (data: Suggestion) => {
     setTimeout(
       () => {
-        if (worker !== w) return
+        if (task !== job) return
         cancel()
         if (isHint) {
           hint = data.move
@@ -280,18 +298,22 @@ function compute(isHint = false) {
       Math.max(0, (isHint ? 0 : 620) - (Date.now() - then)),
     )
   }
-  w.onerror = () => {
-    if (w !== worker) return
-    cancel()
-    if (isHint) {
-      render()
-      notify('当前无法分析')
-    } else {
-      notify('计算异常，采用备用走法')
-      apply(legal(g)[0])
-    }
+  // Some Android WebViews cannot start a module worker. Still choose
+  // tactically instead of blindly playing the first square in board order.
+  function fallback() {
+    if (task !== job) return
+    job.worker?.terminate()
+    notify('设备暂不支持后台计算，使用快速分析')
+    finish(suggest(view, Math.min(level, 1)))
   }
-  w.postMessage({ view: mask(g), level: isHint ? Math.max(2, rec.config.level) : rec.config.level })
+  try {
+    const w = (job.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }))
+    w.onmessage = ({ data }: { data: Suggestion }) => finish(data)
+    w.onerror = fallback
+    w.postMessage({ view, level })
+  } catch {
+    fallback()
+  }
 }
 function apply(m: Move) {
   const { from, to } = m,
@@ -300,6 +322,7 @@ function apply(m: Move) {
     capture = !flip && g.board[to]
   g = play(g, m)
   states.push(g)
+  rec.legacyPlies = Math.min(rec.legacyPlies ?? 0, rec.moves.length)
   rec.moves.push(m)
   sel = -1
   hint = undefined
@@ -359,11 +382,39 @@ function clickCell(i: number) {
       sel = i
       sound(590)
     } else {
+      const selected = g.board[sel]
+      if (
+        p &&
+        selected &&
+        g.mode === 'flip' &&
+        p.side !== g.turn &&
+        !p.down &&
+        outmatched(selected, p)
+      ) {
+        board()
+        return notify('翻棋不能用低阶子攻击高阶子')
+      }
       sel = -1
       notify(!p ? '请先选中己方棋子' : p.side !== g.turn ? '请用己方棋子攻击' : '这枚棋子暂时无法移动')
     }
   }
   render()
+}
+function clearance(game: Game, side: Side) {
+  const mines = minesLeft(game, side === 0 ? 1 : 0)
+  const engineers = counts[1] - game.captured[side][1],
+    bombs = counts[10] - game.captured[side][10]
+  if (!mines) return '<p>敌雷已清，工兵至司令均可夺旗。</p>'
+  return (
+    '<p>敌方余雷 ' +
+    mines +
+    ' · 己方工兵 ' +
+    engineers +
+    ' · 炸弹 ' +
+    bombs +
+    (engineers ? '' : bombs >= mines ? '。仍能用炸弹排雷。' : '。排雷能力不足，可争取困住对手。') +
+    '</p>'
+  )
 }
 function modal(id: string) {
   dialog = id
@@ -403,7 +454,7 @@ function modal(id: string) {
   }
   const toggle = (k: keyof typeof prefs, name: string) =>
     `<button class="toggle" data-key="${k}">${name}<b>${prefs[k] ? '已开启' : '已关闭'}</b></button>`
-  const rules = `<h4>翻棋</h4><p>首翻定色，先手统一显示为红方。每手翻开一枚暗子或走一步。暗子不可攻击或穿过，大本营可进出。用工兵或炸弹排尽敌方三颗地雷后，工兵至司令均可夺旗。</p>
+  const rules = `<h4>翻棋</h4><p>首翻定色，先手统一显示为红方。每手翻开一枚暗子或走一步。暗子不可攻击或穿过，大本营可进出。小子不能攻击更高军阶，但可以与炸弹同归于尽。清掉敌方三颗地雷后，工兵至司令均可夺旗。</p><p>工兵排雷后存活，每枚炸弹只能排一雷。工兵全灭不直接判负。若炸弹不足以清掉余雷，仍可通过让对方无棋可走获胜，或争取和棋。</p>
  <h4>全明棋 · 布阵暗棋</h4><p>全明棋公开双方军阶，布阵暗棋隐藏敌方身份，由系统裁定胜负，司令阵亡后亮旗。军旗置于大本营，地雷限后两排，炸弹禁放第一排。进入大本营后不能再走。可以直接夺旗或炸旗，普通军官触雷阵亡。</p>
  <h4>走棋与交战</h4><p>公路沿线走一步，铁路沿直线走任意距离，工兵可沿铁路转弯。不可越子，行营中的棋子受保护。点击棋子查看落点。军旗与地雷不可动。</p><p>司令 ＞ 军长 ＞ 师长 ＞ 旅长 ＞ 团长 ＞ 营长 ＞ 连长 ＞ 排长 ＞ 工兵。同级同归于尽，工兵排雷后存活。炸弹与目标同归于尽。</p>
  <h4>胜负与回放</h4><p>夺旗或使对方无棋可走即获胜。三次重复局面或连续 100 手无交战、无翻棋判和。悔棋保留原布局，已知信息无法撤回。坐标从左到右 A–E，从上到下 1–12，以红方视角为准。</p>`
@@ -466,7 +517,8 @@ function modal(id: string) {
                     .captured[i].map((n, r) => (n ? names[r] + ' × ' + n : ''))
                     .filter(Boolean)
                     .join('　') || '暂无损失') +
-              '</p>',
+              '</p>' +
+              (current().mode === 'flip' ? clearance(current(), i as Side) : ''),
           )
           .join('') + btn('history', '行棋记录', History, 'wide')
       break

@@ -125,6 +125,14 @@ export function create(mode: Mode, random = Math.random): Game {
   }
 }
 
+// The referee sees the board. A masked board has no hidden mine locations,
+// but a side's total number of cleared mines is always public in flip mode.
+export function minesLeft(g: Game, side: Side) {
+  return counts[11] - g.captured[side][11]
+}
+export function outmatched(a: Piece, b: Piece) {
+  return a.rank >= 1 && a.rank < b.rank && b.rank <= 9
+}
 function reachable(g: Game, attacker: Piece, to: number) {
   const target = g.board[to]
   if (!target) return true
@@ -133,8 +141,16 @@ function reachable(g: Game, attacker: Piece, to: number) {
   if (g.mode !== 'flip') return true
   if (target.rank === 11) return attacker.rank === 1 || attacker.rank === 10
   if (target.rank === 0)
-    return attacker.rank !== 10 && !g.board.some((p) => p?.side === target.side && p.rank === 11)
-  return true
+    return (
+      attacker.rank !== 10 &&
+      !g.board.some(
+        (p) =>
+          p &&
+          ((p.side === target.side && p.rank === 11) ||
+            (p.down && p.rank < 0 && minesLeft(g, target.side) > 0)),
+      )
+    )
+  return !outmatched(attacker, target)
 }
 
 // Passing a sink allows a fast early exit for terminal-position checks.
@@ -180,11 +196,11 @@ function visit(g: Game, accept: (a: number, b: number) => boolean) {
   return false
 }
 
-export function legal(g: Game): Move[] {
+export function legal(g: Game, includeFlips = true): Move[] {
   const moves: Move[] = []
   if (g.result === null)
     visit(g, (from, to) => {
-      moves.push({ from, to })
+      if (from !== to || includeFlips) moves.push({ from, to })
       return false
     })
   return moves
@@ -196,7 +212,7 @@ function fight(a: number, b: number) {
   if (b === 11) return a === 1 ? 1 : -1
   return a > b ? 1 : -1
 }
-function position(g: Game) {
+export function position(g: Game) {
   let key = String(g.turn)
   for (const p of g.board)
     key += p ? (p.down ? '?' : String.fromCharCode(65 + p.side * 12 + p.rank)) : '.'
@@ -206,6 +222,20 @@ function position(g: Game) {
 export function play(g: Game, { from, to }: Move, unchecked = false): Game {
   if (g.result !== null || (!unchecked && !visit(g, (a, b) => a === from && b === to)))
     throw new Error('不合法的走法')
+  return resolve(g, { from, to })
+}
+
+// Reproduce a pre-1.1 move from the saved log only. Old games could include
+// deliberate losing attacks even when they were the only move available.
+export function replayOldFlip(g: Game, move: Move, hasNext: boolean) {
+  const next = resolve(g, move)
+  if (hasNext && next.reason === '对方无棋可走') {
+    next.result = null
+    delete next.reason
+  }
+  return next
+}
+function resolve(g: Game, { from, to }: Move): Game {
   const board = g.board.slice()
   const next: Game = { ...g, board, turn: g.turn === 0 ? 1 : 0, ply: g.ply + 1, quiet: 0, history: [] }
   const a = board[from]!,

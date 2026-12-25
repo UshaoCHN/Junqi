@@ -31,7 +31,7 @@ Section
   CreateShortcut "$SMPROGRAMS\陆战棋.lnk" "$INSTDIR\Junqi.exe"
   CreateShortcut "$DESKTOP\陆战棋.lnk" "$INSTDIR\Junqi.exe"
   WriteRegStr HKCU "${REGKEY}" "DisplayName" "陆战棋"
-  WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "1.1.0"
   WriteRegStr HKCU "${REGKEY}" "DisplayIcon" "$INSTDIR\Junqi.exe"
   WriteRegStr HKCU "${REGKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
