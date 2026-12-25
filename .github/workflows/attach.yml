@@ -1,0 +1,23 @@
+name: Verify and attach Junqi 1.0.0 packages
+on:
+  push:
+    branches: [gh-pages]
+    paths: ['downloads/v1.0.0/**']
+permissions:
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify files and upload to release draft
+        working-directory: downloads/v1.0.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          test "$(gh api repos/$GITHUB_REPOSITORY/releases/497145558 --jq .draft)" = true
+          gh release upload v1.0.0 Junqi-* Junqi.html SHA256SUMS.txt --repo "$GITHUB_REPOSITORY"
